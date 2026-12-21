@@ -669,6 +669,9 @@ void read_sadc_stat_bunch(int curr)
 {
 	int i, p;
 
+	/* Persistent device names may have changed since last record */
+	invalidate_persistent_names();
+
 	/* Read record header (type is always R_STATS since it is read from sadc) */
 	if (sa_read(&record_hdr[curr], RECORD_HEADER_SIZE)) {
 		/*

@@ -1125,6 +1125,140 @@ free_list:
 }
 
 /*
+ * Persistent names found in the persistent type name directory, with the
+ * name of the device each one points at.
+ * The directory is read once per report (see invalidate_persistent_names())
+ * instead of once for each device to display.
+ */
+struct persist_link {
+	char *pretty;	/* Name of the device the persistent name points at */
+	char *persist;	/* Persistent name */
+	int pos;	/* Position of the persistent name in alphabetical order */
+};
+
+static struct persist_link *persist_list = NULL;
+static int persist_list_nr = 0;
+static int persist_list_valid = FALSE;
+
+/*
+ ***************************************************************************
+ * Persistent names may have changed since they were last read: Read them
+ * again next time get_persistent_name_from_pretty() is called. Should be
+ * called before each new report.
+ ***************************************************************************
+*/
+void invalidate_persistent_names(void)
+{
+	persist_list_valid = FALSE;
+}
+
+/*
+ ***************************************************************************
+ * Compare two persistent names by name of the device they point at, then by
+ * alphabetical order.
+ ***************************************************************************
+*/
+static int compare_persist_links(const void *a, const void *b)
+{
+	const struct persist_link *pa = a, *pb = b;
+	int rc;
+
+	if ((rc = strcmp(pa->pretty, pb->pretty)) != 0)
+		return rc;
+
+	return pa->pos - pb->pos;
+}
+
+/*
+ ***************************************************************************
+ * Compare a device name with the name of the device a persistent name
+ * points at.
+ ***************************************************************************
+*/
+static int compare_persist_pretty(const void *pretty, const void *b)
+{
+	return strcmp((const char *) pretty, ((const struct persist_link *) b)->pretty);
+}
+
+/*
+ ***************************************************************************
+ * Read persistent names and the devices they point at. The list is sorted
+ * by name of the device each persistent name points at.
+ ***************************************************************************
+*/
+static void refresh_persistent_list(void)
+{
+	int i, n = 0;
+	ssize_t r;
+	char *link, *name;
+	char **persist_names;
+	char target[PATH_MAX];
+	struct persist_link *pl;
+
+	for (i = 0; i < persist_list_nr; i++) {
+		free(persist_list[i].pretty);
+		free(persist_list[i].persist);
+	}
+	free(persist_list);
+	persist_list = NULL;
+	persist_list_nr = 0;
+	persist_list_valid = TRUE;
+
+	/* Get list of files from persistent type name directory */
+	persist_names = get_persistent_names();
+	if (!persist_names)
+		return;
+
+	while (persist_names[n]) {
+		n++;
+	}
+
+	if (n && ((persist_list = (struct persist_link *) calloc(n, sizeof(struct persist_link))) != NULL)) {
+
+		for (i = 0; i < n; i++) {
+
+			/* Get absolute path for current persistent name */
+			link = get_persistent_name_path(persist_names[i]);
+			if (!link)
+				continue;
+
+			/* Persistent name is usually a symlink: Read it... */
+			r = readlink(link, target, sizeof(target));
+			if ((r <= 0) || (r >= sizeof(target)))
+				continue;
+
+			target[r] = '\0';
+
+			/* ... and get device pretty name it points at */
+			name = basename(target);
+			if (!name || (name[0] == '\0'))
+				continue;
+
+			pl = persist_list + persist_list_nr;
+			pl->pretty = strdup(name);
+			pl->persist = strdup(persist_names[i]);
+			if (!pl->pretty || !pl->persist) {
+				free(pl->pretty);
+				free(pl->persist);
+				continue;
+			}
+			pl->pos = i;
+			persist_list_nr++;
+		}
+
+		if (persist_list_nr > 1) {
+			qsort(persist_list, persist_list_nr, sizeof(struct persist_link),
+			      compare_persist_links);
+		}
+	}
+
+	for (i = 0; i < n; i++) {
+		free(persist_names[i]);
+	}
+	free(persist_names);
+}
+
+/*
  ***************************************************************************
  * Get persistent name from pretty name.
  *
@@ -1137,52 +1271,28 @@ free_list:
 */
 char *get_persistent_name_from_pretty(char *pretty)
 {
-	int i;
-	ssize_t r;
-	char *link, *name;
-	char **persist_names;
-	char target[PATH_MAX];
+	struct persist_link *pl;
 	static char persist_name[FILENAME_MAX];
 
-	persist_name[0] = '\0';
-
-	/* Get list of files from persistent type name directory */
-	persist_names = get_persistent_names();
-	if (!persist_names)
+	if (!persist_list_valid) {
+		refresh_persistent_list();
+	}
+	if (!persist_list_nr)
 		return (NULL);
 
-	for (i = 0; persist_names[i]; i++) {
+	pl = (struct persist_link *) bsearch(pretty, persist_list, persist_list_nr,
+					     sizeof(struct persist_link), compare_persist_pretty);
+	if (!pl)
+		return (NULL);
 
-		/* Get absolute path for current persistent name */
-		link = get_persistent_name_path(persist_names[i]);
-		if (!link)
-			continue;
-
-		/* Persistent name is usually a symlink: Read it... */
-		r = readlink(link, target, sizeof(target));
-		if ((r <= 0) || (r >= sizeof(target)))
-			continue;
-
-		target[r] = '\0';
-
-		/* ... and get device pretty name it points at */
-		name = basename(target);
-		if (!name || (name[0] == '\0'))
-			continue;
-
-		if (strncmp(name, pretty, FILENAME_MAX) == 0) {
-			/* We have found pretty name for current persistent one */
-			snprintf(persist_name, sizeof(persist_name), "%s", persist_names[i]);
-			break;
-		}
+	/* Several persistent names may point at the same device: Use the first one in alphabetical order */
+	while ((pl > persist_list) && (strcmp((pl - 1)->pretty, pretty) == 0)) {
+		pl--;
 	}
 
-	for (i = 0; persist_names[i]; i++) {
-		free(persist_names[i]);
-	}
-	free(persist_names);
+	snprintf(persist_name, sizeof(persist_name), "%s", pl->persist);
 
-	return persist_name[0] ? persist_name : NULL;
+	return persist_name;
 }
 
 /*

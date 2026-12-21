@@ -2035,6 +2035,9 @@ void rw_io_stat_loop(long int count, struct tm *rectime)
 		/* Every device is potentially nonexistent */
 		set_devices_nonexistent(dev_list);
 
+		/* Persistent device names may have changed since last report */
+		invalidate_persistent_names();
+
 		/* Read system uptime */
 		read_uptime(&(uptime_cs[curr]));
 

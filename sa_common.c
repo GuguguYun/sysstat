@@ -1869,6 +1869,9 @@ int read_file_stat_bunch(struct activity *act[], int curr, int ifd, int act_nr,
 	__nr_t nr_value;
 	char *endstr;
 
+	/* Persistent device names may have changed since last record */
+	invalidate_persistent_names();
+
 	for (i = 0; i < act_nr; i++, fal++) {
 
 		/* Read __nr_t value preceding statistics structures if it exists */

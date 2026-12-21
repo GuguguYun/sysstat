@@ -408,6 +408,8 @@ int get_win_height
 	(void);
 void init_colors
 	(void);
+void invalidate_persistent_names
+	(void);
 double ll_sp_value
 	(unsigned long long, unsigned long long, unsigned long long);
 int is_iso_time_fmt
