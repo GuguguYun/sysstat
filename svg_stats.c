@@ -189,6 +189,49 @@ char **allocate_graph_lines(struct activity *a, int n, int **outsize)
 
 /*
  ***************************************************************************
+ * Look for the graph of an item, starting after the graph of the previous
+ * item displayed: Items are usually in the same order in every sample.
+ *
+ * IN:
+ * @out		Pointer on array of chars for each graph definition.
+ * @item_list_sz	Number of graphs.
+ * @array_sz	Number of arrays of chars for each graph.
+ * @name_pos	Number of the array containing the item name.
+ * @item_name	Name of the item to look for.
+ * @prev	Graph of the previous item displayed (-1 if none).
+ *
+ * RETURNS:
+ * Number of the graph, or @item_list_sz if not found.
+ ***************************************************************************
+ */
+int search_item_graph(char **out, int item_list_sz, int array_sz, int name_pos,
+		      char *item_name, int prev)
+{
+	int n, k = prev;
+
+	if (!item_name[0]) {
+		/*
+		 * An empty name also matches free graphs: Start from the first
+		 * graph so that the first free one is used.
+		 */
+		k = -1;
+	}
+
+	for (n = 0; n < item_list_sz; n++) {
+		if (++k >= item_list_sz) {
+			k = 0;
+		}
+		if (!strcmp(item_name, *(out + k * array_sz + name_pos)))
+			/* Graph found! */
+			return k;
+	}
+
+	/* Graph not found */
+	return item_list_sz;
+}
+
+/*
+ ***************************************************************************
  * Save SVG code for current graph.
  *
  * IN:
@@ -2096,7 +2139,7 @@ __print_funct_t svg_print_disk_stats(struct activity *a, int curr, int action, s
 	static int *outsize;
 	char *dev_name, *item_name;
 	double rkB, wkB, dkB, aqusz;
-	int i, j, k, pos, posp, restart, *unregistered;
+	int i, j, k, kprev = -1, pos, posp, restart, *unregistered;
 
 	if (action & F_BEGIN) {
 		/*
@@ -2140,12 +2183,8 @@ __print_funct_t svg_print_disk_stats(struct activity *a, int curr, int action, s
 			}
 
 			/* Look for corresponding graph */
-			for (k = 0; k < a->item_list_sz; k++) {
-				item_name = *(out + k * DISK_ARRAY_SZ + 8);
-				if (!strcmp(dev_name, item_name))
-					/* Graph found! */
-					break;
-			}
+			k = search_item_graph(out, a->item_list_sz, DISK_ARRAY_SZ, 8,
+					      dev_name, kprev);
 			if (k == a->item_list_sz) {
 				/* Graph not found: Look for first free entry */
 				for (k = 0; k < a->item_list_sz; k++) {
@@ -2163,6 +2202,7 @@ __print_funct_t svg_print_disk_stats(struct activity *a, int curr, int action, s
 				}
 			}
 			pos = k * DISK_ARRAY_SZ;
+			kprev = k;
 			unregistered = outsize + pos + 8;
 			posp = k * a->xnr;
 
@@ -2316,7 +2356,7 @@ __print_funct_t svg_print_net_dev_stats(struct activity *a, int curr, int action
 	static char **out;
 	static int *outsize;
 	char *item_name;
-	int i, j, k, pos, posp, restart, *unregistered;
+	int i, j, k, kprev = -1, pos, posp, restart, *unregistered;
 
 	if (action & F_BEGIN) {
 		/*
@@ -2357,12 +2397,8 @@ __print_funct_t svg_print_net_dev_stats(struct activity *a, int curr, int action
 			}
 
 			/* Look for corresponding graph */
-			for (k = 0; k < a->item_list_sz; k++) {
-				item_name = *(out + k * NET_DEV_ARRAY_SZ + 8);
-				if (!strcmp(sndc->interface, item_name))
-					/* Graph found! */
-					break;
-			}
+			k = search_item_graph(out, a->item_list_sz, NET_DEV_ARRAY_SZ, 8,
+					      sndc->interface, kprev);
 			if (k == a->item_list_sz) {
 				/* Graph not found: Look for first free entry */
 				for (k = 0; k < a->item_list_sz; k++) {
@@ -2380,6 +2416,7 @@ __print_funct_t svg_print_net_dev_stats(struct activity *a, int curr, int action
 				}
 			}
 			pos = k * NET_DEV_ARRAY_SZ;
+			kprev = k;
 			posp = k * a->xnr;
 			unregistered = outsize + pos + 8;
 
@@ -2532,7 +2569,7 @@ __print_funct_t svg_print_net_edev_stats(struct activity *a, int curr, int actio
 	static char **out;
 	static int *outsize;
 	char *item_name;
-	int i, j, k, pos, posp, restart, *unregistered;
+	int i, j, k, kprev = -1, pos, posp, restart, *unregistered;
 
 	if (action & F_BEGIN) {
 		/*
@@ -2571,12 +2608,8 @@ __print_funct_t svg_print_net_edev_stats(struct activity *a, int curr, int actio
 			}
 
 			/* Look for corresponding graph */
-			for (k = 0; k < a->item_list_sz; k++) {
-				item_name = *(out + k * NET_EDEV_ARRAY_SZ + 9);
-				if (!strcmp(snedc->interface, item_name))
-					/* Graph found! */
-					break;
-			}
+			k = search_item_graph(out, a->item_list_sz, NET_EDEV_ARRAY_SZ, 9,
+					      snedc->interface, kprev);
 			if (k == a->item_list_sz) {
 				/* Graph not found: Look for first free entry */
 				for (k = 0; k < a->item_list_sz; k++) {
@@ -2595,6 +2628,7 @@ __print_funct_t svg_print_net_edev_stats(struct activity *a, int curr, int actio
 			}
 
 			pos = k * NET_EDEV_ARRAY_SZ;
+			kprev = k;
 			posp = k * a->xnr;
 			unregistered = outsize + pos + 9;
 
@@ -4672,7 +4706,7 @@ __print_funct_t svg_print_filesystem_stats(struct activity *a, int curr, int act
 	static char **out;
 	static int *outsize;
 	char *dev_name, *item_name;
-	int i, k, pos, posp, restart;
+	int i, k, kprev = -1, pos, posp, restart;
 
 	if (action & F_BEGIN) {
 		/*
@@ -4698,12 +4732,8 @@ __print_funct_t svg_print_filesystem_stats(struct activity *a, int curr, int act
 				continue;
 
 			/* Look for corresponding graph */
-			for (k = 0; k < a->item_list_sz; k++) {
-				item_name = *(out + k * FS_ARRAY_SZ + 7);
-				if (!strcmp(dev_name, item_name))
-					/* Graph found! */
-					break;
-			}
+			k = search_item_graph(out, a->item_list_sz, FS_ARRAY_SZ, 7,
+					      dev_name, kprev);
 
 			if (k == a->item_list_sz) {
 				/* Graph not found: Look for first free entry */
@@ -4723,6 +4753,7 @@ __print_funct_t svg_print_filesystem_stats(struct activity *a, int curr, int act
 			}
 
 			pos = k * FS_ARRAY_SZ;
+			kprev = k;
 			posp = k * a->xnr;
 
 			item_name = *(out + pos + 7);
@@ -4869,7 +4900,7 @@ __print_funct_t svg_print_fchost_stats(struct activity *a, int curr, int action,
 	static char **out;
 	static int *outsize;
 	char *item_name;
-	int i, j, j0, k, found, pos, posp, restart, *unregistered;
+	int i, j, j0, k, kprev = -1, found, pos, posp, restart, *unregistered;
 
 	if (action & F_BEGIN) {
 		/*
@@ -4903,12 +4934,8 @@ __print_funct_t svg_print_fchost_stats(struct activity *a, int curr, int action,
 			restart = svg_p->restart;
 
 			/* Look for corresponding graph */
-			for (k = 0; k < a->item_list_sz; k++) {
-				item_name = *(out + k * FC_ARRAY_SZ + 4);
-				if (!strcmp(sfcc->fchost_name, item_name))
-					/* Graph found! */
-					break;
-			}
+			k = search_item_graph(out, a->item_list_sz, FC_ARRAY_SZ, 4,
+					      sfcc->fchost_name, kprev);
 			if (k == a->item_list_sz) {
 				/* Graph not found: Look for first free entry */
 				for (k = 0; k < a->item_list_sz; k++) {
@@ -4927,6 +4954,7 @@ __print_funct_t svg_print_fchost_stats(struct activity *a, int curr, int action,
 			}
 
 			pos = k * FC_ARRAY_SZ;
+			kprev = k;
 			posp = k * a->xnr;
 			unregistered = outsize + pos + 4;
 
