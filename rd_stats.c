@@ -1157,14 +1157,9 @@ static void refresh_wwn_list(void)
 
 		if (wwn_list_nr >= wwn_list_size) {
 			/* Allocate list, or make it grow */
-			int newsize = wwn_list_size ? wwn_list_size * 2 : 64;
-			struct wwn_link *list = (struct wwn_link *)
-				realloc(wwn_list, (size_t) newsize * sizeof(struct wwn_link));
-
-			if (list == NULL)
-				break;
-			wwn_list = list;
-			wwn_list_size = newsize;
+			wwn_list_size = wwn_list_size ? wwn_list_size * 2 : 64;
+			SREALLOC(wwn_list, struct wwn_link,
+				 sizeof(struct wwn_link) * (size_t) wwn_list_size);
 		}
 		wl = wwn_list + wwn_list_nr;
 
@@ -1180,7 +1175,7 @@ static void refresh_wwn_list(void)
 
 		/* ... and get device pretty name it points at */
 		name = basename(target);
-		if (!name || (*name == '\0'))
+		if (!name || (*name == '\0') || (strlen(name) >= sizeof(wl->dev_name)))
 			continue;
 
 		/* Try to extract WWN */
@@ -1202,7 +1197,7 @@ static void refresh_wwn_list(void)
 
 /*
  ***************************************************************************
- * Get WWWN identifiers from a pretty filename using links present in
+ * Get WWN identifiers from a pretty filename using links present in
  * /dev/disk/by-id directory.
  *
  * IN:
@@ -1210,12 +1205,12 @@ static void refresh_wwn_list(void)
  *
  * OUT:
  * @wwn		WWN identifier (16 or 32 hex characters).
- * @part-nr	Partition number if applicable.
+ * @part_nr	Partition number if applicable.
  *
  * RETURNS:
  * 0 on success, -1 otherwise.
  ***************************************************************************
-*/
+ */
 static int get_wwnid_from_pretty(char *pretty, unsigned long long *wwn, unsigned int *part_nr)
 {
 	struct wwn_link *wl;
