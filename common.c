@@ -1235,13 +1235,12 @@ static void refresh_persistent_list(void)
 				continue;
 
 			pl = persist_list + persist_list_nr;
-			pl->pretty = strdup(name);
-			pl->persist = strdup(persist_names[i]);
-			if (!pl->pretty || !pl->persist) {
-				free(pl->pretty);
-				free(pl->persist);
+			if ((pl->pretty = strdup(name)) == NULL)
 				continue;
-			}
+
+			/* Persistent name is now owned by the list */
+			pl->persist = persist_names[i];
+			persist_names[i] = NULL;
 			pl->pos = i;
 			persist_list_nr++;
 		}
