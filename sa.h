@@ -380,6 +380,13 @@ struct tstamp_ext {
 struct sa_item {
 	char *item_name;
 	struct sa_item *next;
+	/*
+	 * Only used in the first item of the list: Last item found in the list
+	 * and its position. Lists are usually scanned in the same order, so
+	 * the next item looked for is likely to be the one after it.
+	 */
+	struct sa_item *last;
+	int last_pos;
 };
 
 /*
@@ -1603,6 +1610,8 @@ int datecmp
 	(struct tstamp_ext *, struct tstamp_ext *, int);
 void display_sa_file_version
 	(FILE *, struct file_magic *);
+struct sa_item *find_list_item
+	(struct sa_item *, char *, int *);
 void free_bitmaps
 	(struct activity * []);
 void free_structures
