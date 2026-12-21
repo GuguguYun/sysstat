@@ -1049,7 +1049,7 @@ void print_report_hdr(uint64_t flags, struct tm *tm_time,
 int check_net_dev_reg(struct activity *a, int curr, int ref, int pos)
 {
 	struct stats_net_dev *sndc, *sndp;
-	int j0, j = pos;
+	int j, k, j0 = pos;
 
 	if (!a->nr[ref])
 		/*
@@ -1058,14 +1058,22 @@ int check_net_dev_reg(struct activity *a, int curr, int ref, int pos)
 		 */
 		return -1;
 
-	if (j >= a->nr[ref]) {
-		j = a->nr[ref] - 1;
+	if (j0 >= a->nr[ref]) {
+		j0 = a->nr[ref] - 1;
 	}
-	j0 = j;
 
 	sndc = (struct stats_net_dev *) ((char *) a->buf[curr] + pos * a->msize);
 
-	do {
+	/*
+	 * Look for the interface at the same position first, then on both sides
+	 * of it: An interface registered or unregistered before the current one
+	 * in the list only moves it by one position.
+	 */
+	for (k = 0; k < 2 * a->nr[ref]; k++) {
+		j = (k & 1) ? j0 + (k + 1) / 2 : j0 - k / 2;
+		if ((j < 0) || (j >= a->nr[ref]))
+			continue;
+
 		sndp = (struct stats_net_dev *) ((char *) a->buf[ref] + j * a->msize);
 
 		if (!strcmp(sndc->interface, sndp->interface)) {
@@ -1130,11 +1138,7 @@ int check_net_dev_reg(struct activity *a, int curr, int ref, int pos)
 			}
 			return j;
 		}
-		if (++j >= a->nr[ref]) {
-			j = 0;
-		}
 	}
-	while (j != j0);
 
 	/* This is a newly registered interface */
 	return -1;
@@ -1162,7 +1166,7 @@ int check_net_dev_reg(struct activity *a, int curr, int ref, int pos)
 int check_net_edev_reg(struct activity *a, int curr, int ref, int pos)
 {
 	struct stats_net_edev *snedc, *snedp;
-	int j0, j = pos;
+	int j, k, j0 = pos;
 
 	if (!a->nr[ref])
 		/*
@@ -1171,14 +1175,18 @@ int check_net_edev_reg(struct activity *a, int curr, int ref, int pos)
 		 */
 		return -1;
 
-	if (j >= a->nr[ref]) {
-		j = a->nr[ref] - 1;
+	if (j0 >= a->nr[ref]) {
+		j0 = a->nr[ref] - 1;
 	}
-	j0 = j;
 
 	snedc = (struct stats_net_edev *) ((char *) a->buf[curr] + pos * a->msize);
 
-	do {
+	/* Look for the interface at the same position first, then on both sides of it */
+	for (k = 0; k < 2 * a->nr[ref]; k++) {
+		j = (k & 1) ? j0 + (k + 1) / 2 : j0 - k / 2;
+		if ((j < 0) || (j >= a->nr[ref]))
+			continue;
+
 		snedp = (struct stats_net_edev *) ((char *) a->buf[ref] + j * a->msize);
 
 		if (!strcmp(snedc->interface, snedp->interface)) {
@@ -1203,11 +1211,7 @@ int check_net_edev_reg(struct activity *a, int curr, int ref, int pos)
 
 			return j;
 		}
-		if (++j >= a->nr[ref]) {
-			j = 0;
-		}
 	}
-	while (j != j0);
 
 	/* This is a newly registered interface */
 	return -1;
