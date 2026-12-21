@@ -1049,7 +1049,7 @@ void print_report_hdr(uint64_t flags, struct tm *tm_time,
 int check_net_dev_reg(struct activity *a, int curr, int ref, int pos)
 {
 	struct stats_net_dev *sndc, *sndp;
-	int j0, j = pos;
+	int j, k, j0 = pos;
 
 	if (!a->nr[ref])
 		/*
@@ -1058,14 +1058,22 @@ int check_net_dev_reg(struct activity *a, int curr, int ref, int pos)
 		 */
 		return -1;
 
-	if (j >= a->nr[ref]) {
-		j = a->nr[ref] - 1;
+	if (j0 >= a->nr[ref]) {
+		j0 = a->nr[ref] - 1;
 	}
-	j0 = j;
 
 	sndc = (struct stats_net_dev *) ((char *) a->buf[curr] + pos * a->msize);
 
-	do {
+	/*
+	 * Look for the interface at the same position first, then on both sides
+	 * of it: An interface registered or unregistered before the current one
+	 * in the list only moves it by one position.
+	 */
+	for (k = 0; k < 2 * a->nr[ref]; k++) {
+		j = (k & 1) ? j0 + (k + 1) / 2 : j0 - k / 2;
+		if ((j < 0) || (j >= a->nr[ref]))
+			continue;
+
 		sndp = (struct stats_net_dev *) ((char *) a->buf[ref] + j * a->msize);
 
 		if (!strcmp(sndc->interface, sndp->interface)) {
@@ -1130,11 +1138,7 @@ int check_net_dev_reg(struct activity *a, int curr, int ref, int pos)
 			}
 			return j;
 		}
-		if (++j >= a->nr[ref]) {
-			j = 0;
-		}
 	}
-	while (j != j0);
 
 	/* This is a newly registered interface */
 	return -1;
@@ -1162,7 +1166,7 @@ int check_net_dev_reg(struct activity *a, int curr, int ref, int pos)
 int check_net_edev_reg(struct activity *a, int curr, int ref, int pos)
 {
 	struct stats_net_edev *snedc, *snedp;
-	int j0, j = pos;
+	int j, k, j0 = pos;
 
 	if (!a->nr[ref])
 		/*
@@ -1171,14 +1175,18 @@ int check_net_edev_reg(struct activity *a, int curr, int ref, int pos)
 		 */
 		return -1;
 
-	if (j >= a->nr[ref]) {
-		j = a->nr[ref] - 1;
+	if (j0 >= a->nr[ref]) {
+		j0 = a->nr[ref] - 1;
 	}
-	j0 = j;
 
 	snedc = (struct stats_net_edev *) ((char *) a->buf[curr] + pos * a->msize);
 
-	do {
+	/* Look for the interface at the same position first, then on both sides of it */
+	for (k = 0; k < 2 * a->nr[ref]; k++) {
+		j = (k & 1) ? j0 + (k + 1) / 2 : j0 - k / 2;
+		if ((j < 0) || (j >= a->nr[ref]))
+			continue;
+
 		snedp = (struct stats_net_edev *) ((char *) a->buf[ref] + j * a->msize);
 
 		if (!strcmp(snedc->interface, snedp->interface)) {
@@ -1203,11 +1211,7 @@ int check_net_edev_reg(struct activity *a, int curr, int ref, int pos)
 
 			return j;
 		}
-		if (++j >= a->nr[ref]) {
-			j = 0;
-		}
 	}
-	while (j != j0);
 
 	/* This is a newly registered interface */
 	return -1;
@@ -2397,6 +2401,59 @@ format_error:
 
 /*
  ***************************************************************************
+ * Look for item in list, starting after the last item found in it, then
+ * from the start of the list.
+ *
+ * IN:
+ * @list	Pointer on the start of the linked list.
+ * @item_name	Item name to look for.
+ *
+ * OUT:
+ * @pos		Position of the item in list if found.
+ *
+ * RETURNS:
+ * Pointer on item in list if found, or NULL otherwise.
+ ***************************************************************************
+ */
+struct sa_item *find_list_item(struct sa_item *list, char *item_name, int *pos)
+{
+	struct sa_item *e, *start = NULL;
+	int p = 0;
+
+	if (list == NULL)
+		return NULL;
+
+	if (list->last != NULL) {
+		start = list->last->next;
+		p = list->last_pos + 1;
+	}
+
+	/* Look from the item after the last one found to the end of the list... */
+	for (e = start; e != NULL; e = e->next, p++) {
+		if (!strcmp(e->item_name, item_name))
+			break;
+	}
+	if (e == NULL) {
+		/* ... then from the start of the list */
+		for (e = list, p = 0; e != start; e = e->next, p++) {
+			if (!strcmp(e->item_name, item_name))
+				break;
+		}
+		if (e == start)
+			/* Item not found */
+			return NULL;
+	}
+
+	/* Item found in list */
+	list->last = e;
+	list->last_pos = p;
+	*pos = p;
+
+	return e;
+}
+
+/*
+ ***************************************************************************
  * Look for item in list.
  *
  * IN:
@@ -2409,14 +2466,9 @@ format_error:
  */
 struct sa_item *search_list_item(struct sa_item *list, char *item_name)
 {
-	while (list != NULL) {
-		if (!strcmp(list->item_name, item_name))
-			return list;	/* Item found in list */
-		list = list->next;
-	}
+	int pos;
 
-	/* Item not found */
-	return NULL;
+	return find_list_item(list, item_name, &pos);
 }
 
 /*
@@ -2472,35 +2524,49 @@ int match_sa_filesystem_item(struct sa_item *list, struct stats_filesystem *st_f
  */
 int add_list_item(struct sa_item **list, char *item_name, int max_len, int *pos)
 {
-	struct sa_item *e;
-	int len;
+	struct sa_item *e, *head = *list, **tail = list;
+	int len, p = 0;
 
 	if ((len = strnlen(item_name, max_len)) == max_len)
 		/* Item too long */
 		return 0;
 
-	if (pos) {
-		*pos = 0;
-	}
-
-	while (*list != NULL) {
-		e = *list;
-		if (!strcmp(e->item_name, item_name))
-			return 0;	/* Item found in list */
-		list = &(e->next);
+	if (find_list_item(head, item_name, &p) != NULL) {
+		/* Item found in list */
 		if (pos) {
-			(*pos)++;
+			*pos = p;
 		}
+		return 0;
 	}
 
-	/* Item not found: Add it to the list */
-	SREALLOC(*list, struct sa_item, sizeof(struct sa_item));
-	e = *list;
+	/* Item not found: Add it at the end of the list */
+	if (head != NULL) {
+		/* Walk to the end of the list from the last item found or added */
+		e = head->last ? head->last : head;
+		p = head->last ? head->last_pos : 0;
+		while (e->next != NULL) {
+			e = e->next;
+			p++;
+		}
+		tail = &(e->next);
+		p++;
+	}
+	SREALLOC(*tail, struct sa_item, sizeof(struct sa_item));
+	e = *tail;
 	if ((e->item_name = (char *) malloc(len + 1)) == NULL) {
 		perror("malloc");
 		exit(4);
 	}
 	memcpy(e->item_name, item_name, len + 1);
+
+	if (head == NULL) {
+		head = e;
+	}
+	head->last = e;
+	head->last_pos = p;
+	if (pos) {
+		*pos = p;
+	}
 
 	return 1;
 }
