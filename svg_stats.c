@@ -209,6 +209,14 @@ int search_item_graph(char **out, int item_list_sz, int array_sz, int name_pos,
 {
 	int n, k = prev;
 
+	if (!item_name[0]) {
+		/*
+		 * An empty name also matches free graphs: Start from the first
+		 * graph so that the first free one is used.
+		 */
+		k = -1;
+	}
+
 	for (n = 0; n < item_list_sz; n++) {
 		if (++k >= item_list_sz) {
 			k = 0;
