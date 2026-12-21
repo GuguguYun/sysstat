@@ -25,6 +25,8 @@
 #include <errno.h>
 #include <dirent.h>
 #include <ctype.h>
+#include <limits.h>
+#include <libgen.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -1084,6 +1086,165 @@ __nr_t read_diskstats_io(struct stats_io *st_io)
 }
 
 /*
+ * WWN identifiers found in /dev/disk/by-id.
+ * Used by read_diskstats_disk(): The directory is read once each time the
+ * function is called instead of once for each block device.
+ */
+struct wwn_link {
+	char dev_name[MAX_NAME_LEN];	/* Name of the device the link points at */
+	unsigned long long wwn[2];
+	unsigned int part_nr;
+	int dir_pos;			/* Position of the link in the directory */
+};
+
+static struct wwn_link *wwn_list = NULL;
+static int wwn_list_size = 0;
+static int wwn_list_nr = -1;
+
+/*
+ ***************************************************************************
+ * Compare two WWN links by name of the device they point at, then by
+ * position in the /dev/disk/by-id directory.
+ ***************************************************************************
+ */
+static int compare_wwn_links(const void *a, const void *b)
+{
+	const struct wwn_link *wa = a, *wb = b;
+	int rc;
+
+	if ((rc = strcmp(wa->dev_name, wb->dev_name)) != 0)
+		return rc;
+
+	return wa->dir_pos - wb->dir_pos;
+}
+
+/*
+ ***************************************************************************
+ * Compare a device name with the name of the device a WWN link points at.
+ ***************************************************************************
+ */
+static int compare_wwn_dev_name(const void *name, const void *b)
+{
+	return strcmp((const char *) name, ((const struct wwn_link *) b)->dev_name);
+}
+
+/*
+ ***************************************************************************
+ * Read the WWN identifiers found in /dev/disk/by-id. The list is sorted by
+ * name of the device each link points at.
+ ***************************************************************************
+ */
+static void refresh_wwn_list(void)
+{
+	DIR *dir;
+	struct dirent *drd;
+	struct wwn_link *wl;
+	ssize_t r;
+	char link[PATH_MAX], target[PATH_MAX];
+	char *name;
+	int pos = 0;
+
+	wwn_list_nr = 0;
+
+	/* Open /dev/disk/by-id directory */
+	if ((dir = opendir(DEV_DISK_BY_ID)) == NULL)
+		return;
+
+	while ((drd = readdir(dir)) != NULL) {
+
+		if (strncmp(drd->d_name, WWN_PREFIX, WWN_PREFIX_LEN) != 0)
+			continue;
+
+		if (wwn_list_nr >= wwn_list_size) {
+			/* Allocate list, or make it grow */
+			int newsize = wwn_list_size ? wwn_list_size * 2 : 64;
+			struct wwn_link *list = (struct wwn_link *)
+				realloc(wwn_list, (size_t) newsize * sizeof(struct wwn_link));
+
+			if (list == NULL)
+				break;
+			wwn_list = list;
+			wwn_list_size = newsize;
+		}
+		wl = wwn_list + wwn_list_nr;
+
+		/* Get absolute path for current persistent name */
+		snprintf(link, sizeof(link), "%s/%s", DEV_DISK_BY_ID, drd->d_name);
+
+		/* Persistent name is usually a symlink: Read it... */
+		r = readlink(link, target, sizeof(target));
+		if ((r <= 0) || (r >= (ssize_t) sizeof(target)))
+			continue;
+
+		target[r] = '\0';
+
+		/* ... and get device pretty name it points at */
+		name = basename(target);
+		if (!name || (*name == '\0'))
+			continue;
+
+		/* Try to extract WWN */
+		if (extract_wwnid(drd->d_name, wl->wwn, &wl->part_nr) < 0)
+			continue;
+
+		snprintf(wl->dev_name, sizeof(wl->dev_name), "%s", name);
+		wl->dir_pos = pos++;
+		wwn_list_nr++;
+	}
+
+	/* Close directory */
+	closedir(dir);
+
+	if (wwn_list_nr > 1) {
+		qsort(wwn_list, wwn_list_nr, sizeof(struct wwn_link), compare_wwn_links);
+	}
+}
+
+/*
+ ***************************************************************************
+ * Get WWWN identifiers from a pretty filename using links present in
+ * /dev/disk/by-id directory.
+ *
+ * IN:
+ * @pretty	Pretty name (e.g. sda, sdb3...).
+ *
+ * OUT:
+ * @wwn		WWN identifier (16 or 32 hex characters).
+ * @part-nr	Partition number if applicable.
+ *
+ * RETURNS:
+ * 0 on success, -1 otherwise.
+ ***************************************************************************
+*/
+static int get_wwnid_from_pretty(char *pretty, unsigned long long *wwn, unsigned int *part_nr)
+{
+	struct wwn_link *wl;
+
+	if (wwn_list_nr < 0) {
+		/* /dev/disk/by-id not read yet */
+		refresh_wwn_list();
+	}
+	if (wwn_list_nr == 0)
+		return -1;
+
+	wl = (struct wwn_link *) bsearch(pretty, wwn_list, wwn_list_nr,
+					 sizeof(struct wwn_link), compare_wwn_dev_name);
+	if (wl == NULL)
+		return -1;
+
+	/* Several links may point at the same device: Use the first one found in the directory */
+	while ((wl > wwn_list) && (strcmp((wl - 1)->dev_name, pretty) == 0)) {
+		wl--;
+	}
+
+	wwn[0] = wl->wwn[0];
+	wwn[1] = wl->wwn[1];
+	*part_nr = wl->part_nr;
+
+	return 0;
+}
+
+/*
  ***************************************************************************
  * Read block devices statistics from /proc/diskstats.
  *
@@ -1116,6 +1277,9 @@ __nr_t read_diskstats_disk(struct stats_disk *st_disk, __nr_t nr_alloc,
 	if ((fp = open_proc_file_stream(MULTIPLE_R, MULTI_R_DISKSTATS_IDX,
 					DISKSTATS)) == NULL)
 		return 0;
+
+	/* /dev/disk/by-id will be read again when the first device is found */
+	wwn_list_nr = -1;
 
 	sprintf(aux, "%%u %%u %%%ds %%lu %%*u %%lu %%u %%lu %%*u %%lu %%u "
 		     "%%*u %%u %%u %%lu %%*u %%lu %%u",
